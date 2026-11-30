@@ -199,7 +199,7 @@ def postgresql_version(image, container_engine):
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
-class _Container:
+class Container:
     password: str
 
 
@@ -297,7 +297,7 @@ def container(container_engine, image, workspace, clean_up):
     )
     wait_until_postgresql_ready(container_engine=container_engine)
 
-    yield _Container(password=password)
+    yield Container(password=password)
 
     if not clean_up:
         return

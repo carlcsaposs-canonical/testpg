@@ -3,6 +3,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import tempfile
 
 import pytest
 
@@ -267,10 +268,23 @@ def test_installcheck_image_unmodified(
     )
 
 
+@pytest.fixture(scope="function")
+def regression_test_sources_symlink(regression_test_sources, clean_up):
+    path = pathlib.Path("/tmp/test_rock__regression_test_sources")
+    path.symlink_to(regression_test_sources)
+
+    yield path
+
+    if not clean_up:
+        return
+    path.unlink()
+
+
 def test_installcheck_full(
     container,
     container_engine,
     regression_test_sources,
+    regression_test_sources_symlink,
     skip_numa_test_on_podman,
     workspace,
 ):
@@ -290,17 +304,55 @@ def test_installcheck_full(
         (*container_engine.sudo_prefix, container_engine.command_prefix, "restart", "mypostgres"),
         check=True,
     )
-    for path in (
-        regression_test_sources / "data",
-        pathlib.Path("/usr/lib/postgresql/18/lib/regress.so"),  # from postgresql-server-dev-*
-    ):
+    # Copy paths on host to container
+
+    data_dir_host = regression_test_sources / "data"
+    data_dir_container = pathlib.PurePath(regression_test_sources_symlink, data_dir_host.name)
+    # From postgresql-server-dev-* deb package
+    regress_so_host = pathlib.Path("/usr/lib/postgresql/18/lib/regress.so")
+    regress_so_container = pathlib.PurePath(regress_so_host)
+
+    paths_to_copy: dict[pathlib.Path, pathlib.PurePath] = {
+        data_dir_host: data_dir_container,
+        regress_so_host: regress_so_container
+    }
+    for host_source, container_destination in paths_to_copy.items():
+        # Make parent directories if they don't exist (`docker cp` will fail if parent directories
+        # do not exist)
+        with tempfile.TemporaryDirectory() as container_root:
+            container_root = pathlib.Path(container_root)
+            # Example `container_destination`: pathlib.PurePath("/usr/lib/postgresql/18/lib/regress.so")
+
+            # Example: pathlib.PurePath("/usr/lib/postgresql/18/lib")
+            innermost_parent = container_destination.parent
+            # Example: pathlib.Path("/tmp/tmp65v1v5re/usr/lib/postgresql/18/lib")
+            empty_innermost_parent = container_root / innermost_parent.relative_to("/")
+            empty_innermost_parent.mkdir(parents=True)
+            if not container_destination.is_absolute():
+                raise ValueError
+            # Example: pathlib.Path("/tmp/tmp65v1v5re/usr")
+            outermost_parent_besides_root = container_root / container_destination.parts[1]
+
+            # Example: Copies /tmp/tmp65v1v5re/usr to /usr in container (essentially equivalent to
+            # `mkdir --parents /usr/lib/postgresql/18/lib` in container)
+            subprocess.run(
+                (
+                    *container_engine.sudo_prefix,
+                    container_engine.command_prefix,
+                    "cp",
+                    outermost_parent_besides_root,
+                    f"mypostgres:/",
+                ),
+                check=True,
+            )
+
         subprocess.run(
             (
                 *container_engine.sudo_prefix,
                 container_engine.command_prefix,
                 "cp",
-                path,
-                f"mypostgres:{path}",
+                host_source,
+                f"mypostgres:{container_destination}",
             ),
             check=True,
         )
@@ -316,6 +368,8 @@ def test_installcheck_full(
             "postgres",
             "--schedule",
             "./parallel_schedule",
+            "--inputdir",
+            regression_test_sources_symlink,
             "--outputdir",
             workspace,
         ),
