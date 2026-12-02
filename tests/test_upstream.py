@@ -280,11 +280,24 @@ def regression_test_sources_symlink(regression_test_sources, clean_up):
     path.unlink()
 
 
+@pytest.fixture(scope="function")
+def regression_test_output_symlink(workspace, clean_up):
+    path = pathlib.Path("/tmp/test_rock__regression_test_output")
+    path.symlink_to(workspace)
+
+    yield path
+
+    if not clean_up:
+        return
+    path.unlink()
+
+
 def test_installcheck_full(
     container,
     container_engine,
     regression_test_sources,
     regression_test_sources_symlink,
+    regression_test_output_symlink,
     skip_numa_test_on_podman,
     workspace,
 ):
@@ -314,7 +327,7 @@ def test_installcheck_full(
 
     paths_to_copy: dict[pathlib.Path, pathlib.PurePath] = {
         data_dir_host: data_dir_container,
-        regress_so_host: regress_so_container
+        regress_so_host: regress_so_container,
     }
     for host_source, container_destination in paths_to_copy.items():
         # Make parent directories if they don't exist (`docker cp` will fail if parent directories
@@ -341,7 +354,7 @@ def test_installcheck_full(
                     container_engine.command_prefix,
                     "cp",
                     outermost_parent_besides_root,
-                    f"mypostgres:/",
+                    "mypostgres:/",
                 ),
                 check=True,
             )
@@ -371,7 +384,7 @@ def test_installcheck_full(
             "--inputdir",
             regression_test_sources_symlink,
             "--outputdir",
-            workspace,
+            regression_test_output_symlink,
         ),
         cwd=regression_test_sources,
         check=True,
