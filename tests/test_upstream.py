@@ -325,9 +325,10 @@ def test_installcheck_full(
     regress_so_host = pathlib.Path("/usr/lib/postgresql/18/lib/regress.so")
     regress_so_container = pathlib.PurePath(regress_so_host)
 
-    paths_to_copy: dict[pathlib.Path, pathlib.PurePath] = {
+    paths_to_copy: dict[pathlib.Path | None, pathlib.PurePath] = {
         data_dir_host: data_dir_container,
         regress_so_host: regress_so_container,
+        None: pathlib.PurePath(regression_test_output_symlink / "results/foo"),
     }
     for host_source, container_destination in paths_to_copy.items():
         # Make parent directories if they don't exist (`docker cp` will fail if parent directories
@@ -359,6 +360,8 @@ def test_installcheck_full(
                 check=True,
             )
 
+        if host_source is None:
+            continue
         subprocess.run(
             (
                 *container_engine.sudo_prefix,
